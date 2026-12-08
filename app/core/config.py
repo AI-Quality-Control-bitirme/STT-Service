@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     openai_whisper_model: str = "whisper-1"
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 25
+    auto_transcribe_uploads: bool = True
 
 
 @lru_cache
