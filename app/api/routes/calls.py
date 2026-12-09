@@ -132,6 +132,7 @@ def get_call_transcript(
             call_id=call_id,
             transcription_id=transcription.id,
             transcript_text=transcription.transcript_text,
+            segments=transcription.segments or [],
             language=transcription.language,
             created_at=transcription.created_at,
             updated_at=transcription.updated_at,

@@ -3,6 +3,7 @@ from app.services.stt.base import SpeechToTextProvider
 from app.services.stt.local_whisper import LocalWhisperProvider
 from app.services.stt.mock import MockSttProvider
 from app.services.stt.openai_whisper import OpenAIWhisperProvider
+from app.services.stt.scribe import ScribeProvider
 
 
 def get_stt_provider(settings: Settings | None = None) -> SpeechToTextProvider:
@@ -10,6 +11,12 @@ def get_stt_provider(settings: Settings | None = None) -> SpeechToTextProvider:
     provider = settings.stt_provider.lower()
     if provider == "mock":
         return MockSttProvider()
+    if provider == "scribe":
+        if not settings.elevenlabs_api_key:
+            raise ValueError("ELEVENLABS_API_KEY is required when STT_PROVIDER=scribe")
+        return ScribeProvider(
+            settings.elevenlabs_api_key.get_secret_value(), zero_retention=settings.scribe_zero_retention,
+        )
     if provider in ("local", "faster-whisper", "local_whisper"):
         return LocalWhisperProvider(
             model_size=settings.local_whisper_model,
@@ -27,5 +34,5 @@ def get_stt_provider(settings: Settings | None = None) -> SpeechToTextProvider:
         )
     raise ValueError(
         f"Unsupported STT_PROVIDER: {settings.stt_provider!r} "
-        "(expected: local, openai, or mock)"
+        "(expected: local, openai, scribe, or mock)"
     )

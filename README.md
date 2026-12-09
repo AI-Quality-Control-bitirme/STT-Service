@@ -205,6 +205,26 @@ Example `409` body:
 }
 ```
 
+## Speaker roles and timestamps (SCRUM-79)
+
+For diarized calls, set `STT_PROVIDER=scribe` and configure `ELEVENLABS_API_KEY`
+on the STT server. Scribe v2 processes the recording on ElevenLabs. Enable
+this provider only for recordings approved for external processing. Enterprise
+accounts can opt into zero retention with `SCRIBE_ZERO_RETENTION=true`.
+Run `alembic upgrade head` before starting the updated service.
+
+`GET /calls/{id}/transcript` returns the original text plus ordered `segments`.
+Each segment includes a stable `segment_id`, `text`, `start_ms`, `end_ms`, and
+a speaker role. Adjacent words from the same speaker are grouped. Scribe's
+`agent` maps to `representative`; `customer` stays `customer`. The API also
+returns `start` and `end` in seconds for the AIP input schema. Existing
+text-only transcripts and providers return an empty segment list.
+
+For a manual check, upload an approved two-person Turkish recording and poll
+the transcript. Check both roles and the timing against the audio, fetch again
+to check IDs, and record any mislabels in the PR. Provider errors leave the
+call failed with an error summary.
+
 ## Calls and transcriptions (SCRUM-54)
 
 Add a transcription result:
