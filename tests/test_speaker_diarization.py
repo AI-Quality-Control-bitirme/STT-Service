@@ -13,7 +13,10 @@ def test_diarized_transcript_is_stored_and_retrieved(
     client, db_session, monkeypatch, upstream_status
 ):
     def response(request):
-        assert b'name="detect_speaker_roles"\r\n\r\ntrue' in request.read()
+        body = request.read()
+        assert b'name="detect_speaker_roles"\r\n\r\ntrue' in body
+        assert b'name="model_id"\r\n\r\nscribe_v3' in body
+        assert b'name="num_speakers"' not in body
         return httpx.Response(upstream_status, json={
             "language_code": "tur",
             "text": "İyi günler. Merhaba.",

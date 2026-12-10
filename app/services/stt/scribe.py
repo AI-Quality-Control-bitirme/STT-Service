@@ -45,13 +45,30 @@ class ScribeResponse(BaseModel):
 
 class ScribeProvider:
     def __init__(
-        self, api_key: str, *, zero_retention: bool = False, transport: httpx.BaseTransport | None = None,
+        self,
+        api_key: str,
+        *,
+        model_id: Literal["scribe_v2", "scribe_v3"] = "scribe_v3",
+        zero_retention: bool = False,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._api_key = api_key
+        self._model_id = model_id
         self._zero_retention = zero_retention
         self._transport = transport
 
     def transcribe(self, audio_path: Path) -> TranscriptionResult:
+        options = {
+            "model_id": self._model_id,
+            "diarize": "true",
+            "detect_speaker_roles": "true",
+            "timestamps_granularity": "word",
+            "tag_audio_events": "false",
+        }
+        # On v3 an IVR announcement can be a third voice before the two people speak.
+        if self._model_id == "scribe_v2":
+            options["num_speakers"] = "2"
+
         try:
             with audio_path.open("rb") as audio, httpx.Client(
                 timeout=httpx.Timeout(300, connect=10),
@@ -61,11 +78,7 @@ class ScribeProvider:
                     "https://api.elevenlabs.io/v1/speech-to-text",
                     headers={"xi-api-key": self._api_key},
                     params={"enable_logging": "false"} if self._zero_retention else None,
-                    data={
-                        "model_id": "scribe_v2", "diarize": "true",
-                        "detect_speaker_roles": "true", "timestamps_granularity": "word",
-                        "tag_audio_events": "false", "num_speakers": "2",
-                    },
+                    data=options,
                     files={"file": (audio_path.name, audio)},
                 )
                 response.raise_for_status()

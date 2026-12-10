@@ -15,7 +15,9 @@ def get_stt_provider(settings: Settings | None = None) -> SpeechToTextProvider:
         if not settings.elevenlabs_api_key:
             raise ValueError("ELEVENLABS_API_KEY is required when STT_PROVIDER=scribe")
         return ScribeProvider(
-            settings.elevenlabs_api_key.get_secret_value(), zero_retention=settings.scribe_zero_retention,
+            settings.elevenlabs_api_key.get_secret_value(),
+            model_id=settings.scribe_model,
+            zero_retention=settings.scribe_zero_retention,
         )
     if provider in ("local", "faster-whisper", "local_whisper"):
         return LocalWhisperProvider(
