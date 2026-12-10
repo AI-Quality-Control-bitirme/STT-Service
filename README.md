@@ -76,6 +76,8 @@ STT-Service/
    | `LOCAL_WHISPER_COMPUTE_TYPE` | int8                                                             | int8 / float16 / ...               |
    | `OPENAI_API_KEY`           | (unset)                                                            | Required when `STT_PROVIDER=openai`|
    | `UPLOAD_DIR`               | uploads                                                            | Stored audio files                 |
+   | `MAX_UPLOAD_SIZE_MB`       | 25                                                                 | Upload size limit                  |
+   | `AUTO_TRANSCRIBE_UPLOADS`  | true                                                               | Transcribe `POST /calls` uploads in the background |
 
 4. Create the database (once) and run migrations:
 
@@ -142,6 +144,8 @@ curl -i http://localhost:8000/health
 ## Audio upload (SCRUM-55)
 
 `POST /calls` accepts a call recording in MP3 format plus optional call metadata as `multipart/form-data`. The file is stored in `UPLOAD_DIR` as `<call_id>.mp3` and the call is recorded with `processing_status=pending`.
+
+After the `201` response is sent, the configured STT provider transcribes the call in the background (SCRUM-81): the call moves to `processing`, then to `completed` or `failed`. Poll `GET /calls/{id}` to follow it. Set `AUTO_TRANSCRIBE_UPLOADS=false` to keep uploaded calls `pending`.
 
 ```bash
 curl -s -X POST http://localhost:8000/calls \

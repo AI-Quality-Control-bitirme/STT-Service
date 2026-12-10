@@ -15,7 +15,7 @@ if "faster_whisper" not in sys.modules:
     _fake_whisper.WhisperModel = object
     sys.modules["faster_whisper"] = _fake_whisper
 
-from app.api.deps import get_call_upload_service  # noqa: E402
+from app.api.deps import get_call_transcriber, get_call_upload_service  # noqa: E402
 from app.core.config import Settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
@@ -52,6 +52,8 @@ def client(db_session: Session, upload_dir: Path) -> Generator[TestClient, None,
     app.dependency_overrides[get_call_upload_service] = lambda: CallUploadService(
         db_session, settings
     )
+    # Upload tests check the stored call; background transcription is covered separately.
+    app.dependency_overrides[get_call_transcriber] = lambda: None
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

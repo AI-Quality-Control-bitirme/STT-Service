@@ -3,11 +3,24 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from app.api.deps import get_call_repository, get_call_upload_service
+from app.api.deps import (
+    get_call_repository,
+    get_call_transcriber,
+    get_call_upload_service,
+)
 from app.models.call import Call
 from app.models.enums import ProcessingStatus
 from app.models.transcription import Transcription
@@ -20,6 +33,7 @@ from app.schemas.transcription import (
     TranscriptUnavailable,
 )
 from app.services.call_upload_service import AudioUploadError, CallUploadService
+from app.services.transcription_service import CallTranscriber
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +48,7 @@ transcriptions_router = APIRouter(prefix="/transcriptions", tags=["transcription
     summary="Upload a call recording (MP3) with metadata",
 )
 async def create_call(
+    background_tasks: BackgroundTasks,
     audio: Annotated[UploadFile, File(description="Call recording in MP3 format")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
@@ -42,6 +57,7 @@ async def create_call(
     call_ended_at: Annotated[datetime | None, Form()] = None,
     duration_seconds: Annotated[int | None, Form()] = None,
     service: CallUploadService = Depends(get_call_upload_service),
+    transcriber: CallTranscriber | None = Depends(get_call_transcriber),
 ) -> Call:
     try:
         metadata = CallUploadMetadata(
@@ -56,10 +72,14 @@ async def create_call(
         raise RequestValidationError(exc.errors(include_url=False)) from exc
 
     try:
-        return await service.create_call(audio, metadata)
+        call = await service.create_call(audio, metadata)
     except AudioUploadError as exc:
         logger.warning("Rejected call upload %s: %s", audio.filename, exc)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    if transcriber is not None:
+        background_tasks.add_task(transcriber, call.id)
+    return call
 
 
 @calls_router.get("", response_model=list[CallRead])

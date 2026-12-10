@@ -1,11 +1,14 @@
 import logging
 import uuid
+from collections.abc import Callable
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.db.session import get_session_factory
 from app.models.call import Call
 from app.models.enums import ProcessingStatus
 from app.models.transcription import Transcription
@@ -29,6 +32,8 @@ ALLOWED_CONTENT_TYPES = {
     "audio/x-m4a",
     "application/octet-stream",
 }
+
+CallTranscriber = Callable[[UUID], None]
 
 
 class TranscriptionService:
@@ -81,6 +86,31 @@ class TranscriptionService:
                 processing_status=ProcessingStatus.PROCESSING,
             )
         )
+        return self._transcribe(call)
+
+    def transcribe_call(self, call_id: UUID) -> tuple[Call, Transcription] | None:
+        """Transcribe a stored call (e.g. one uploaded through ``POST /calls``)."""
+        call = self._repository.get_call(call_id)
+        if call is None:
+            logger.warning("Cannot transcribe unknown call %s", call_id)
+            return None
+        if call.processing_status in (
+            ProcessingStatus.PROCESSING,
+            ProcessingStatus.COMPLETED,
+        ):
+            logger.info(
+                "Skipping transcription of call %s: status is %s",
+                call_id,
+                call.processing_status.value,
+            )
+            return None
+        call = self._repository.update_call(
+            call_id, processing_status=ProcessingStatus.PROCESSING
+        )
+        assert call is not None
+        return self._transcribe(call)
+
+    def _transcribe(self, call: Call) -> tuple[Call, Transcription]:
         transcription = self._repository.add_transcription(
             call.id,
             TranscriptionCreate(processing_status=ProcessingStatus.PROCESSING),
@@ -89,7 +119,7 @@ class TranscriptionService:
 
         try:
             provider = get_stt_provider(self._settings)
-            result = provider.transcribe(audio_path)
+            result = provider.transcribe(Path(call.audio_file_ref))
         except (SttProviderError, ValueError) as exc:
             logger.error(
                 "STT provider failed for call %s: %s",
@@ -125,3 +155,21 @@ class TranscriptionService:
         assert refreshed is not None
         latest = refreshed.transcriptions[-1]
         return refreshed, latest
+
+
+def transcribe_call_in_new_session(call_id: UUID) -> None:
+    """Background entry point: the request's DB session is closed by the time this runs."""
+    session = get_session_factory()()
+    try:
+        TranscriptionService(session).transcribe_call(call_id)
+    except Exception:
+        logger.exception("Background transcription crashed for call %s", call_id)
+        session.rollback()
+        try:
+            CallRepository(session).update_call(
+                call_id, processing_status=ProcessingStatus.FAILED
+            )
+        except Exception:
+            logger.exception("Could not mark call %s as failed", call_id)
+    finally:
+        session.close()
