@@ -45,11 +45,11 @@ transcriptions_router = APIRouter(prefix="/transcriptions", tags=["transcription
     "",
     response_model=CallRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload a call recording (MP3) with metadata",
+    summary="Upload a call recording (MP3 or WAV) with metadata",
 )
 async def create_call(
     background_tasks: BackgroundTasks,
-    audio: Annotated[UploadFile, File(description="Call recording in MP3 format")],
+    audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,
@@ -132,6 +132,7 @@ def get_call_transcript(
             call_id=call_id,
             transcription_id=transcription.id,
             transcript_text=transcription.transcript_text,
+            segments=transcription.segments or [],
             language=transcription.language,
             created_at=transcription.created_at,
             updated_at=transcription.updated_at,

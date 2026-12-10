@@ -18,8 +18,9 @@ MP3_CONTENT_TYPES = {
     "audio/mp3",
     "audio/mpeg3",
     "audio/x-mpeg-3",
-    "application/octet-stream",
 }
+WAV_CONTENT_TYPES = {"audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave", "audio/x-pn-wav"}
+AUDIO_CONTENT_TYPES = {".mp3": MP3_CONTENT_TYPES, ".wav": WAV_CONTENT_TYPES}
 
 
 class AudioUploadError(ValueError):
@@ -40,6 +41,30 @@ def looks_like_mp3(head: bytes) -> bool:
     return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0
 
 
+def looks_like_wav(content: bytes) -> bool:
+    if not content.startswith(b"RIFF") or content[8:12] != b"WAVE":
+        return False
+
+    # WAV exporters can insert metadata chunks before the audio.
+    end = 8 + int.from_bytes(content[4:8], "little")
+    if end > len(content):
+        return False
+    offset = 12
+    has_format = False
+    while offset + 8 <= end:
+        chunk_type = content[offset:offset + 4]
+        chunk_size = int.from_bytes(content[offset + 4:offset + 8], "little")
+        chunk_end = offset + 8 + chunk_size
+        if chunk_end > end:
+            return False
+        if chunk_type == b"fmt ":
+            has_format = chunk_size >= 16
+        elif chunk_type == b"data":
+            return has_format and chunk_size > 0
+        offset = chunk_end + (chunk_size % 2)
+    return False
+
+
 class CallUploadService:
     def __init__(self, session: Session, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
@@ -50,14 +75,14 @@ class CallUploadService:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    async def _read_mp3(self, upload: UploadFile) -> bytes:
-        filename = upload.filename or ""
+    async def _read_audio(self, upload: UploadFile, suffix: str) -> bytes:
+        expected_types = AUDIO_CONTENT_TYPES.get(suffix)
         content_type = (upload.content_type or "").lower()
-        if Path(filename).suffix.lower() != ".mp3":
-            raise UnsupportedAudioError("Only .mp3 files are accepted")
-        if content_type and content_type not in MP3_CONTENT_TYPES:
+        if expected_types is None:
+            raise UnsupportedAudioError("Only .mp3 and .wav files are accepted")
+        if content_type not in ("", "application/octet-stream") and content_type not in expected_types:
             raise UnsupportedAudioError(
-                f"Unsupported content type {content_type!r}; expected audio/mpeg"
+                f"Unsupported content type {content_type!r} for {suffix} files"
             )
 
         max_bytes = self._settings.max_upload_size_mb * 1024 * 1024
@@ -68,17 +93,19 @@ class CallUploadService:
             raise AudioTooLargeError(
                 f"Upload exceeds maximum size of {self._settings.max_upload_size_mb} MB"
             )
-        if not looks_like_mp3(content[:3]):
-            raise UnsupportedAudioError("File content is not a valid MP3 stream")
+        valid = looks_like_mp3(content[:3]) if suffix == ".mp3" else looks_like_wav(content)
+        if not valid:
+            raise UnsupportedAudioError(f"File content is not a valid {suffix[1:].upper()} stream")
         return content
 
     async def create_call(
         self, upload: UploadFile, metadata: CallUploadMetadata
     ) -> Call:
-        content = await self._read_mp3(upload)
+        suffix = Path(upload.filename or "").suffix.lower()
+        content = await self._read_audio(upload, suffix)
 
         call_id = uuid.uuid4()
-        dest = self._upload_dir() / f"{call_id}.mp3"
+        dest = self._upload_dir() / f"{call_id}{suffix}"
         dest.write_bytes(content)
         try:
             call = self._repository.create_call(

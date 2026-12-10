@@ -70,7 +70,7 @@ STT-Service/
    | `HOST`                     | 0.0.0.0                                                            | Bind host                          |
    | `PORT`                     | 8000                                                               | Bind port                          |
    | `DATABASE_URL`             | postgresql+psycopg://stt_user:stt_pass@localhost:5432/stt_db     | PostgreSQL connection              |
-   | `STT_PROVIDER`             | local                                                              | `local`, `openai`, or `mock`       |
+   | `STT_PROVIDER`             | local                                                              | `local`, `openai`, `scribe`, or `mock` |
    | `LOCAL_WHISPER_MODEL`      | tiny                                                               | faster-whisper size: tiny/base/...  |
    | `LOCAL_WHISPER_DEVICE`     | cpu                                                                | `cpu` or `cuda`                    |
    | `LOCAL_WHISPER_COMPUTE_TYPE` | int8                                                             | int8 / float16 / ...               |
@@ -143,7 +143,7 @@ curl -i http://localhost:8000/health
 
 ## Audio upload (SCRUM-55)
 
-`POST /calls` accepts a call recording in MP3 format plus optional call metadata as `multipart/form-data`. The file is stored in `UPLOAD_DIR` as `<call_id>.mp3` and the call is recorded with `processing_status=pending`.
+`POST /calls` accepts an MP3 or WAV call recording and optional call metadata as `multipart/form-data`. The service stores the audio in `UPLOAD_DIR` as `<call_id>.mp3` or `<call_id>.wav` and records the call with `processing_status=pending`.
 
 After the `201` response is sent, the configured STT provider transcribes the call in the background (SCRUM-81): the call moves to `processing`, then to `completed` or `failed`. Poll `GET /calls/{id}` to follow it. Set `AUTO_TRANSCRIBE_UPLOADS=false` to keep uploaded calls `pending`.
 
@@ -160,7 +160,7 @@ curl -s -X POST http://localhost:8000/calls \
 
 | Field | Required | Validation |
 |-------|----------|------------|
-| `audio` | yes | `.mp3` extension, `audio/mpeg` content type, MP3 header, not empty, at most `MAX_UPLOAD_SIZE_MB` |
+| `audio` | yes | Nonempty MP3 or RIFF/WAVE file. Use the corresponding extension and media type (`audio/mpeg` or `audio/wav`). Size limit is `MAX_UPLOAD_SIZE_MB`. |
 | `external_call_id` | no | max 255 characters |
 | `caller_number`, `callee_number` | no | max 64 characters |
 | `call_started_at`, `call_ended_at` | no | ISO 8601; end must not be before start |
@@ -170,7 +170,7 @@ Error responses:
 
 | Status | When |
 |--------|------|
-| `415` | Not an MP3 file (extension, content type or file header) |
+| `415` | Unsupported extension or content type, or invalid audio header |
 | `413` | File larger than `MAX_UPLOAD_SIZE_MB` |
 | `422` | Missing or empty file, or invalid metadata |
 
@@ -204,6 +204,29 @@ Example `409` body:
   }
 }
 ```
+
+## Speaker roles and timestamps (SCRUM-79)
+
+For diarized calls, set `STT_PROVIDER=scribe` and configure `ELEVENLABS_API_KEY`
+on the STT server. Scribe v3 processes the recording on ElevenLabs and detects the
+speaker count automatically. This helps distinguish a recorded greeting from the two
+people on a call. The role labels still need review when an automated greeting is present.
+Set `SCRIBE_MODEL=scribe_v2` to select the previous model with its two-speaker limit. Enable
+this provider only for recordings approved for external processing. Enterprise
+accounts can opt into zero retention with `SCRIBE_ZERO_RETENTION=true`.
+Run `alembic upgrade head` before starting the updated service.
+
+`GET /calls/{id}/transcript` returns the original text plus ordered `segments`.
+Each segment includes a stable `segment_id`, `text`, `start_ms`, `end_ms`, and
+a speaker role. Adjacent words from the same speaker are grouped. Scribe's
+`agent` maps to `representative`; `customer` stays `customer`. The API also
+returns `start` and `end` in seconds for the AIP input schema. Existing
+text-only transcripts and providers return an empty segment list.
+
+For a manual check, upload an approved two-person Turkish recording and poll
+the transcript. Check both roles and the timing against the audio, fetch again
+to check IDs, and record any mislabels in the PR. Provider errors leave the
+call failed with an error summary.
 
 ## Calls and transcriptions (SCRUM-54)
 

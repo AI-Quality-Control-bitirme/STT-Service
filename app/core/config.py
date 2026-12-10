@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +30,9 @@ class Settings(BaseSettings):
     local_whisper_compute_type: str = "int8"
     openai_api_key: str | None = None
     openai_whisper_model: str = "whisper-1"
+    elevenlabs_api_key: SecretStr | None = None
+    scribe_model: Literal["scribe_v2", "scribe_v3"] = "scribe_v3"
+    scribe_zero_retention: bool = False
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 25
     auto_transcribe_uploads: bool = True
