@@ -73,7 +73,10 @@ class CallUploadService:
         return content
 
     async def create_call(
-        self, upload: UploadFile, metadata: CallUploadMetadata
+        self,
+        upload: UploadFile,
+        metadata: CallUploadMetadata,
+        correlation_id: uuid.UUID | None = None,
     ) -> Call:
         content = await self._read_mp3(upload)
 
@@ -84,6 +87,7 @@ class CallUploadService:
             call = self._repository.create_call(
                 CallCreate(
                     audio_file_ref=str(dest),
+                    correlation_id=correlation_id,
                     processing_status=ProcessingStatus.PENDING,
                     **metadata.model_dump(),
                 ),
@@ -93,5 +97,11 @@ class CallUploadService:
             dest.unlink(missing_ok=True)
             raise
 
-        logger.info("Stored call %s audio at %s (%s bytes)", call_id, dest, len(content))
+        logger.info(
+            "Stored call %s audio at %s (%s bytes)",
+            call_id,
+            dest,
+            len(content),
+            extra={"correlation_id": str(correlation_id) if correlation_id else "-"},
+        )
         return call

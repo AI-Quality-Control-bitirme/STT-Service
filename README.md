@@ -92,6 +92,7 @@ STT-Service/
 | Column               | Type        | Notes                              |
 |----------------------|-------------|------------------------------------|
 | `id`                 | UUID (PK)   |                                    |
+| `correlation_id`     | UUID        | Optional. Null on legacy calls. See [docs/correlation-id.md](docs/correlation-id.md) |
 | `external_call_id`   | string      | Optional external reference        |
 | `caller_number`      | string      |                                    |
 | `callee_number`      | string      |                                    |
@@ -161,6 +162,7 @@ curl -s -X POST http://localhost:8000/calls \
 | Field | Required | Validation |
 |-------|----------|------------|
 | `audio` | yes | `.mp3` extension, `audio/mpeg` content type, MP3 header, not empty, at most `MAX_UPLOAD_SIZE_MB` |
+| `correlation_id` | no | UUID. Also accepted as the `X-Correlation-ID` header. See [docs/correlation-id.md](docs/correlation-id.md) |
 | `external_call_id` | no | max 255 characters |
 | `caller_number`, `callee_number` | no | max 64 characters |
 | `call_started_at`, `call_ended_at` | no | ISO 8601; end must not be before start |
@@ -172,7 +174,7 @@ Error responses:
 |--------|------|
 | `415` | Not an MP3 file (extension, content type or file header) |
 | `413` | File larger than `MAX_UPLOAD_SIZE_MB` |
-| `422` | Missing or empty file, or invalid metadata |
+| `422` | Missing or empty file, invalid metadata, or a `correlation_id` that is not a UUID or disagrees with the header |
 
 ## Status and transcript retrieval (SCRUM-57)
 
@@ -183,13 +185,13 @@ curl -s "http://localhost:8000/calls/${CALL_ID}"             # processing_status
 curl -s "http://localhost:8000/calls/${CALL_ID}/transcript"  # latest completed transcript
 ```
 
-`GET /calls/{id}/transcript` returns `call_id`, `transcription_id`, `transcript_text`, `language`, `created_at` and `updated_at` when the latest transcription is completed.
+`GET /calls/{id}/transcript` returns `call_id`, `correlation_id`, `transcription_id`, `transcript_text`, `language`, `created_at` and `updated_at` when the latest transcription is completed. `correlation_id` is null when the upload did not send one.
 
 | Status | When |
 |--------|------|
 | `200` | Latest transcription is completed |
 | `404` | Unknown call, or call is completed but has no transcript text |
-| `409` | Transcription is `pending`, `processing` or `failed`; `detail` contains `message`, `call_id`, `processing_status` and `error_message` |
+| `409` | Transcription is `pending`, `processing` or `failed`; `detail` contains `message`, `call_id`, `correlation_id`, `processing_status` and `error_message` |
 | `422` | Call ID is not a valid UUID |
 
 Example `409` body:
@@ -199,6 +201,7 @@ Example `409` body:
   "detail": {
     "message": "Transcription is not ready yet",
     "call_id": "6f1c...",
+    "correlation_id": "b7e2...",
     "processing_status": "processing",
     "error_message": null
   }

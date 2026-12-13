@@ -17,6 +17,7 @@ class CallRepository:
     def create_call(self, data: CallCreate, call_id: UUID | None = None) -> Call:
         call = Call(
             id=call_id or uuid4(),
+            correlation_id=data.correlation_id,
             audio_file_ref=data.audio_file_ref,
             external_call_id=data.external_call_id,
             caller_number=data.caller_number,
