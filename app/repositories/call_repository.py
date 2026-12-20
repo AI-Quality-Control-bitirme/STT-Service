@@ -86,6 +86,7 @@ class CallRepository:
         transcription_id: UUID,
         *,
         transcript_text: str | None = None,
+        segments: list[dict] | None = None,
         language: str | None = None,
         processing_status: ProcessingStatus | None = None,
         error_message: str | None = None,
@@ -96,6 +97,8 @@ class CallRepository:
             return None
         if transcript_text is not None:
             transcription.transcript_text = transcript_text
+        if segments is not None:
+            transcription.segments = segments
         if language is not None:
             transcription.language = language
         if processing_status is not None:

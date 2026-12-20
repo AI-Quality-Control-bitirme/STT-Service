@@ -14,7 +14,7 @@ from app.models.enums import ProcessingStatus
 from app.models.transcription import Transcription
 from app.repositories.call_repository import CallRepository
 from app.schemas.call import CallCreate
-from app.schemas.transcription import TranscriptionCreate
+from app.schemas.transcription import TranscriptSegment, TranscriptionCreate
 from app.services.stt.base import SttProviderError
 from app.services.stt.factory import get_stt_provider
 
@@ -120,6 +120,14 @@ class TranscriptionService:
         try:
             provider = get_stt_provider(self._settings)
             result = provider.transcribe(Path(call.audio_file_ref))
+            segments = [
+                TranscriptSegment(
+                    segment_id=str(uuid.uuid5(transcription.id, str(index))),
+                    start_ms=turn.start_ms, end_ms=turn.end_ms,
+                    text=turn.text, speaker=turn.speaker,
+                ).model_dump(exclude={"start", "end"})
+                for index, turn in enumerate(sorted(result.turns, key=lambda turn: turn.start_ms))
+            ]
         except (SttProviderError, ValueError) as exc:
             logger.error(
                 "STT provider failed for call %s: %s",
@@ -143,6 +151,7 @@ class TranscriptionService:
         self._repository.update_transcription(
             transcription.id,
             transcript_text=result.text,
+            segments=segments,
             language=result.language,
             processing_status=ProcessingStatus.COMPLETED,
             clear_error=True,
