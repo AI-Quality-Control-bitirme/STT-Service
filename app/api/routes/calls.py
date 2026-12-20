@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -9,6 +10,7 @@ from fastapi import (
     Depends,
     File,
     Form,
+    Header,
     HTTPException,
     UploadFile,
     status,
@@ -38,6 +40,32 @@ from app.services.transcription_service import CallTranscriber
 logger = logging.getLogger(__name__)
 
 calls_router = APIRouter(prefix="/calls", tags=["calls"])
+
+
+def correlation_id_from_request(
+    header: str | None, form_value: str | None
+) -> uuid.UUID | None:
+    """Header and form field are both accepted. They must agree when both are set."""
+
+    def parse(raw: str | None) -> uuid.UUID | None:
+        if raw is None or not raw.strip():
+            return None
+        try:
+            return uuid.UUID(raw.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="correlation_id must be a UUID",
+            ) from exc
+
+    from_header = parse(header)
+    from_form = parse(form_value)
+    if from_header is not None and from_form is not None and from_header != from_form:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="X-Correlation-ID and the correlation_id form field must match",
+        )
+    return from_header or from_form
 transcriptions_router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
 
 
@@ -56,6 +84,8 @@ async def create_call(
     call_started_at: Annotated[datetime | None, Form()] = None,
     call_ended_at: Annotated[datetime | None, Form()] = None,
     duration_seconds: Annotated[int | None, Form()] = None,
+    correlation_id: Annotated[str | None, Form()] = None,
+    x_correlation_id: Annotated[str | None, Header()] = None,
     service: CallUploadService = Depends(get_call_upload_service),
     transcriber: CallTranscriber | None = Depends(get_call_transcriber),
 ) -> Call:
@@ -72,7 +102,11 @@ async def create_call(
         raise RequestValidationError(exc.errors(include_url=False)) from exc
 
     try:
-        call = await service.create_call(audio, metadata)
+        call = await service.create_call(
+            audio,
+            metadata,
+            correlation_id_from_request(x_correlation_id, correlation_id),
+        )
     except AudioUploadError as exc:
         logger.warning("Rejected call upload %s: %s", audio.filename, exc)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -130,6 +164,7 @@ def get_call_transcript(
     ):
         return TranscriptRead(
             call_id=call_id,
+            correlation_id=call.correlation_id,
             transcription_id=transcription.id,
             transcript_text=transcription.transcript_text,
             segments=transcription.segments or [],
@@ -157,6 +192,7 @@ def get_call_transcript(
         detail=TranscriptUnavailable(
             message=message,
             call_id=call_id,
+            correlation_id=call.correlation_id,
             processing_status=current_status,
             error_message=transcription.error_message if transcription else None,
         ).model_dump(mode="json"),

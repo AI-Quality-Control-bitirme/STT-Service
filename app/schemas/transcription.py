@@ -40,6 +40,7 @@ class TranscriptionCreate(BaseModel):
 
 class TranscriptRead(BaseModel):
     call_id: UUID
+    correlation_id: UUID | None
     transcription_id: UUID
     transcript_text: str
     language: str | None
@@ -51,6 +52,7 @@ class TranscriptRead(BaseModel):
 class TranscriptUnavailable(BaseModel):
     message: str
     call_id: UUID
+    correlation_id: UUID | None = None
     processing_status: ProcessingStatus
     error_message: str | None = None
 

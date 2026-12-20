@@ -20,6 +20,11 @@ from app.services.stt.factory import get_stt_provider
 
 logger = logging.getLogger(__name__)
 
+
+def _correlation(call: Call | None) -> dict[str, str]:
+    value = "-" if call is None or call.correlation_id is None else str(call.correlation_id)
+    return {"correlation_id": value}
+
 ALLOWED_CONTENT_TYPES = {
     "audio/mpeg",
     "audio/mp3",
@@ -102,6 +107,7 @@ class TranscriptionService:
                 "Skipping transcription of call %s: status is %s",
                 call_id,
                 call.processing_status.value,
+                extra=_correlation(call),
             )
             return None
         call = self._repository.update_call(
@@ -134,6 +140,7 @@ class TranscriptionService:
                 call.id,
                 exc,
                 exc_info=isinstance(exc, SttProviderError),
+                extra=_correlation(call),
             )
             self._repository.update_transcription(
                 transcription.id,
@@ -162,6 +169,11 @@ class TranscriptionService:
         )
         refreshed = self._repository.get_call(call.id)
         assert refreshed is not None
+        logger.info(
+            "Transcribed call %s",
+            call.id,
+            extra=_correlation(refreshed),
+        )
         latest = refreshed.transcriptions[-1]
         return refreshed, latest
 

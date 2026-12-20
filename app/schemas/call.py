@@ -28,6 +28,7 @@ class CallUploadMetadata(BaseModel):
 
 class CallCreate(BaseModel):
     audio_file_ref: str = Field(..., min_length=1)
+    correlation_id: UUID | None = None
     external_call_id: str | None = None
     caller_number: str | None = None
     callee_number: str | None = None
@@ -41,6 +42,7 @@ class CallRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    correlation_id: UUID | None
     external_call_id: str | None
     caller_number: str | None
     callee_number: str | None
