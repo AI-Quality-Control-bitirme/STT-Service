@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Text, func
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,6 +28,7 @@ class Transcription(Base):
         index=True,
     )
     transcript_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    segments: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     language: Mapped[str | None] = mapped_column(nullable=True)
     processing_status: Mapped[ProcessingStatus] = mapped_column(
         Enum(ProcessingStatus, name="processing_status", native_enum=False),

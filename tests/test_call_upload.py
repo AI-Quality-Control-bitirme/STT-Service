@@ -1,6 +1,9 @@
+from io import BytesIO
 from pathlib import Path
 from uuid import UUID
+import wave
 
+import pytest
 from fastapi.testclient import TestClient
 
 MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" + b"\x00" * 256
@@ -59,9 +62,35 @@ def test_metadata_is_optional(client: TestClient) -> None:
     assert response.json()["caller_number"] is None
 
 
-def test_rejects_non_mp3_extension(client: TestClient, upload_dir: Path) -> None:
+@pytest.mark.parametrize("content_type", ["audio/wav", "application/octet-stream"])
+def test_upload_stores_an_8khz_mono_wav(
+    client: TestClient, upload_dir: Path, content_type: str
+) -> None:
+    buffer = BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        audio.writeframes(b"\x00\x00" * 80)
+    content = buffer.getvalue()
+
+    response = _upload(client, content, filename="call.WAV", content_type=content_type)
+
+    assert response.status_code == 201
+    body = response.json()
+    stored = upload_dir / f"{body['id']}.wav"
+    assert Path(body["audio_file_ref"]) == stored
+    assert stored.read_bytes() == content
+
+
+def test_rejects_unsupported_extension(client: TestClient, upload_dir: Path) -> None:
+    response = _upload(client, filename="call.flac", content_type="audio/flac")
+    assert response.status_code == 415
+    assert not upload_dir.exists() or not any(upload_dir.iterdir())
+
+
+def test_rejects_mp3_disguised_as_wav(client: TestClient, upload_dir: Path) -> None:
     response = _upload(client, filename="call.wav", content_type="audio/wav")
     assert response.status_code == 415
+    assert "WAV" in response.json()["detail"]
     assert not upload_dir.exists() or not any(upload_dir.iterdir())
 
 
