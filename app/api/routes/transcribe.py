@@ -2,13 +2,19 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+
+from app.api.admin_auth import require_admin_api_key
 from app.api.deps import get_transcription_service
 from app.schemas.transcribe import TranscribeResponse
 from app.services.transcription_service import TranscriptionService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/transcribe", tags=["transcription"])
+router = APIRouter(
+    prefix="/transcribe",
+    tags=["transcription"],
+    dependencies=[Depends(require_admin_api_key)],
+)
 
 
 @router.post(
