@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
+from app.api.admin_auth import require_admin_api_key
 from app.api.deps import (
     get_call_repository,
     get_call_transcriber,
@@ -39,7 +40,11 @@ from app.services.transcription_service import CallTranscriber
 
 logger = logging.getLogger(__name__)
 
-calls_router = APIRouter(prefix="/calls", tags=["calls"])
+calls_router = APIRouter(
+    prefix="/calls",
+    tags=["calls"],
+    dependencies=[Depends(require_admin_api_key)],
+)
 
 
 def correlation_id_from_request(
@@ -66,7 +71,11 @@ def correlation_id_from_request(
             detail="X-Correlation-ID and the correlation_id form field must match",
         )
     return from_header or from_form
-transcriptions_router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
+transcriptions_router = APIRouter(
+    prefix="/transcriptions",
+    tags=["transcriptions"],
+    dependencies=[Depends(require_admin_api_key)],
+)
 
 
 @calls_router.post(
@@ -108,7 +117,13 @@ async def create_call(
             correlation_id_from_request(x_correlation_id, correlation_id),
         )
     except AudioUploadError as exc:
-        logger.warning("Rejected call upload %s: %s", audio.filename, exc)
+        cid = correlation_id_from_request(x_correlation_id, correlation_id)
+        logger.warning(
+            "Rejected call upload %s: %s",
+            audio.filename,
+            exc,
+            extra={"correlation_id": str(cid) if cid else "-"},
+        )
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     if transcriber is not None:
@@ -151,6 +166,10 @@ def get_call_transcript(
 ) -> TranscriptRead:
     call = repository.get_call(call_id)
     if call is None:
+        logger.warning(
+            "Transcript read for unknown call %s",
+            call_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Call not found",
@@ -162,6 +181,15 @@ def get_call_transcript(
         and transcription.processing_status == ProcessingStatus.COMPLETED
         and transcription.transcript_text is not None
     ):
+        logger.info(
+            "Served transcript for call %s",
+            call_id,
+            extra={
+                "correlation_id": str(call.correlation_id)
+                if call.correlation_id
+                else "-"
+            },
+        )
         return TranscriptRead(
             call_id=call_id,
             correlation_id=call.correlation_id,
@@ -177,6 +205,15 @@ def get_call_transcript(
         transcription.processing_status if transcription else call.processing_status
     )
     if current_status == ProcessingStatus.COMPLETED:
+        logger.warning(
+            "Transcript read failed: call %s completed but has no transcript text",
+            call_id,
+            extra={
+                "correlation_id": str(call.correlation_id)
+                if call.correlation_id
+                else "-"
+            },
+        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transcript not found for this call",
@@ -186,6 +223,16 @@ def get_call_transcript(
         "Transcription failed"
         if current_status == ProcessingStatus.FAILED
         else "Transcription is not ready yet"
+    )
+    logger.warning(
+        "Transcript not ready for call %s (%s)",
+        call_id,
+        current_status.value,
+        extra={
+            "correlation_id": str(call.correlation_id)
+            if call.correlation_id
+            else "-"
+        },
     )
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,

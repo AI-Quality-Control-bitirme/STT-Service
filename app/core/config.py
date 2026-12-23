@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 25
     auto_transcribe_uploads: bool = True
+    admin_api_key: SecretStr = SecretStr(
+        "stt-admin-development-key-change-me-in-production"
+    )
 
 
 @lru_cache

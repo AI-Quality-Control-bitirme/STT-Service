@@ -78,6 +78,7 @@ STT-Service/
    | `UPLOAD_DIR`               | uploads                                                            | Stored audio files                 |
    | `MAX_UPLOAD_SIZE_MB`       | 25                                                                 | Upload size limit                  |
    | `AUTO_TRANSCRIBE_UPLOADS`  | true                                                               | Transcribe `POST /calls` uploads in the background |
+   | `ADMIN_API_KEY`            | (dev default in `.env.example`)                                    | Shared secret; Admin sends `X-Admin-Api-Key` (SCRUM-104) |
 
 4. Create the database (once) and run migrations:
 
@@ -141,6 +142,8 @@ Tests use an in-memory SQLite database and do not need PostgreSQL or Whisper wei
 ```bash
 curl -i http://localhost:8000/health
 ```
+
+`GET /health` is public (Compose health checks). All `/calls`, `/transcriptions`, and `/transcribe` routes require the Admin shared secret in header `X-Admin-Api-Key`, matching `ADMIN_API_KEY`.
 
 ## Audio upload (SCRUM-55)
 
