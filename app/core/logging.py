@@ -1,12 +1,14 @@
 import logging
 
+from app.core.request_context import request_correlation_id
+
 
 class CorrelationIdFilter(logging.Filter):
     """Give every record a correlation_id so the format string never raises."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not hasattr(record, "correlation_id"):
-            record.correlation_id = "-"
+            record.correlation_id = request_correlation_id.get()
         return True
 
 
