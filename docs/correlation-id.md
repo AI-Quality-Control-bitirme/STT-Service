@@ -13,6 +13,8 @@ One UUID follows a call from the Panel upload through STT and, later, AI evaluat
 
 Send either one, or both with the same UUID. If both are present and they differ, the response is `422`. A value that is not a UUID is `422`. An empty form field is treated as omitted.
 
+Every other endpoint uses the `X-Correlation-ID` header only for the log lines of that request.
+
 ## Where it is returned
 
 | Endpoint | Field |
