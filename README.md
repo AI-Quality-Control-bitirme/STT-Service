@@ -11,21 +11,26 @@ STT-Service/
 ├── app/
 │   ├── main.py              # FastAPI application entry point
 │   ├── api/
+│   │   ├── admin_auth.py    # X-Admin-Api-Key check (SCRUM-104)
 │   │   ├── deps.py
 │   │   └── routes/
 │   │       ├── health.py
 │   │       ├── calls.py
 │   │       └── transcribe.py  # Upload + STT (SCRUM-56)
 │   ├── services/
-│   │   └── stt/             # local faster-whisper, OpenAI Whisper, mock (tests)
+│   │   └── stt/             # local faster-whisper, OpenAI Whisper, ElevenLabs Scribe, mock (tests)
 │   ├── core/
-│   │   └── config.py
+│   │   ├── config.py
+│   │   ├── logging.py
+│   │   └── request_context.py  # correlation ID of the current request
 │   ├── db/
 │   │   ├── base.py
 │   │   └── session.py
 │   ├── models/              # SQLAlchemy models (calls, transcriptions)
 │   ├── repositories/
 │   └── schemas/             # Pydantic request/response models
+├── docs/
+├── tests/
 ├── .env.example
 ├── alembic.ini
 ├── requirements.txt
@@ -67,18 +72,22 @@ STT-Service/
    | `APP_NAME`                 | STT Service                                                        | Application display name           |
    | `APP_ENV`                  | development                                                        | Environment label                  |
    | `DEBUG`                    | true                                                               | Enable debug mode                  |
-   | `HOST`                     | 0.0.0.0                                                            | Bind host                          |
-   | `PORT`                     | 8000                                                               | Bind port                          |
    | `DATABASE_URL`             | postgresql+psycopg://stt_user:stt_pass@localhost:5432/stt_db     | PostgreSQL connection              |
    | `STT_PROVIDER`             | local                                                              | `local`, `openai`, `scribe`, or `mock` |
    | `LOCAL_WHISPER_MODEL`      | tiny                                                               | faster-whisper size: tiny/base/...  |
    | `LOCAL_WHISPER_DEVICE`     | cpu                                                                | `cpu` or `cuda`                    |
    | `LOCAL_WHISPER_COMPUTE_TYPE` | int8                                                             | int8 / float16 / ...               |
    | `OPENAI_API_KEY`           | (unset)                                                            | Required when `STT_PROVIDER=openai`|
+   | `OPENAI_WHISPER_MODEL`     | whisper-1                                                          | Model used when `STT_PROVIDER=openai` |
+   | `ELEVENLABS_API_KEY`       | (unset)                                                            | Required when `STT_PROVIDER=scribe` |
+   | `SCRIBE_MODEL`             | scribe_v3                                                          | `scribe_v3` or `scribe_v2`         |
+   | `SCRIBE_ZERO_RETENTION`    | false                                                              | Zero retention, for ElevenLabs enterprise accounts |
    | `UPLOAD_DIR`               | uploads                                                            | Stored audio files                 |
    | `MAX_UPLOAD_SIZE_MB`       | 25                                                                 | Upload size limit                  |
    | `AUTO_TRANSCRIBE_UPLOADS`  | true                                                               | Transcribe `POST /calls` uploads in the background |
    | `ADMIN_API_KEY`            | (dev default in `.env.example`)                                    | Shared secret; Admin sends `X-Admin-Api-Key` (SCRUM-104) |
+
+   The app does not read the host and the port from the environment. Set them on the `uvicorn` command.
 
 4. Create the database (once) and run migrations:
 
@@ -98,7 +107,7 @@ STT-Service/
 | `caller_number`      | string      |                                    |
 | `callee_number`      | string      |                                    |
 | `audio_file_ref`     | text        | Path or URI to audio file          |
-| `processing_status`  | enum        | pending / processing / completed / failed |
+| `processing_status`  | enum        | `PENDING` / `PROCESSING` / `COMPLETED` / `FAILED`. The API returns lower case |
 | `call_started_at`    | timestamptz |                                    |
 | `call_ended_at`      | timestamptz |                                    |
 | `duration_seconds`   | integer     |                                    |
@@ -112,13 +121,14 @@ STT-Service/
 | `id`                 | UUID (PK)   |                                    |
 | `call_id`            | UUID (FK)   | References `calls.id`              |
 | `transcript_text`    | text        |                                    |
+| `segments`           | JSON        | Speaker turns with role and times (`scribe` only). Null on older rows and with the other providers |
 | `language`           | string      |                                    |
-| `processing_status`  | enum        | pending / processing / completed / failed |
+| `processing_status`  | enum        | `PENDING` / `PROCESSING` / `COMPLETED` / `FAILED`. The API returns lower case |
 | `error_message`      | text        | Set when status is failed          |
 | `created_at`         | timestamptz |                                    |
 | `updated_at`         | timestamptz |                                    |
 
-Speaker diarization is **not** implemented; transcripts are plain full-utterance text.
+Only `STT_PROVIDER=scribe` stores speaker roles and timestamps (see [Speaker roles and timestamps](#speaker-roles-and-timestamps-scrum-79)). The `local`, `openai` and `mock` providers return plain text and an empty segment list.
 
 ## Startup
 
@@ -143,7 +153,13 @@ Tests use an in-memory SQLite database and do not need PostgreSQL or Whisper wei
 curl -i http://localhost:8000/health
 ```
 
-`GET /health` is public (Compose health checks). All `/calls`, `/transcriptions`, and `/transcribe` routes require the Admin shared secret in header `X-Admin-Api-Key`, matching `ADMIN_API_KEY`.
+`GET /health` is public (Compose health checks). All `/calls`, `/transcriptions`, and `/transcribe` routes require the Admin shared secret in header `X-Admin-Api-Key`, matching `ADMIN_API_KEY`. Without it they answer `401`.
+
+The examples below read the key from your `.env`:
+
+```bash
+export ADMIN_API_KEY=$(grep '^ADMIN_API_KEY=' .env | cut -d= -f2-)
+```
 
 ## Audio upload (SCRUM-55)
 
@@ -153,6 +169,7 @@ After the `201` response is sent, the configured STT provider transcribes the ca
 
 ```bash
 curl -s -X POST http://localhost:8000/calls \
+  -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" \
   -F "audio=@/path/to/call-001.mp3;type=audio/mpeg" \
   -F "caller_number=+905551234567" \
   -F "callee_number=+902321234567" \
@@ -180,14 +197,16 @@ Error responses:
 
 ## Status and transcript retrieval (SCRUM-57)
 
-Used by the AI Evaluation Service to poll a call and fetch its transcript.
+Used by Admin-Backend to poll a call and fetch its transcript. Admin-Backend sends the transcript to the AI Evaluation Service.
 
 ```bash
-curl -s "http://localhost:8000/calls/${CALL_ID}"             # processing_status: pending / processing / completed / failed
-curl -s "http://localhost:8000/calls/${CALL_ID}/transcript"  # latest completed transcript
+# processing_status: pending / processing / completed / failed
+curl -s -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" "http://localhost:8000/calls/${CALL_ID}"
+# latest completed transcript
+curl -s -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" "http://localhost:8000/calls/${CALL_ID}/transcript"
 ```
 
-`GET /calls/{id}/transcript` returns `call_id`, `correlation_id`, `transcription_id`, `transcript_text`, `language`, `created_at` and `updated_at` when the latest transcription is completed. `correlation_id` is null when the upload did not send one.
+`GET /calls/{id}/transcript` returns `call_id`, `correlation_id`, `transcription_id`, `transcript_text`, `segments`, `language`, `created_at` and `updated_at` when the latest transcription is completed. `correlation_id` is null when the upload did not send one.
 
 | Status | When |
 |--------|------|
@@ -240,20 +259,21 @@ Add a transcription result:
 ```bash
 CALL_ID=<uuid-from-create-response>
 curl -s -X POST "http://localhost:8000/calls/${CALL_ID}/transcriptions" \
+  -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" \
   -H 'Content-Type: application/json' \
-  -d '{"transcript_text": "Merhaba, nasıl yardımcı olabilirim?", "language": "tr"}'
+  -d '{"transcript_text": "Merhaba, buyurun.", "language": "tr"}'
 ```
 
 Retrieve call with nested transcriptions:
 
 ```bash
-curl -s "http://localhost:8000/calls/${CALL_ID}"
+curl -s -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" "http://localhost:8000/calls/${CALL_ID}"
 ```
 
 Retrieve a transcription by id:
 
 ```bash
-curl -s "http://localhost:8000/transcriptions/<transcription-uuid>"
+curl -s -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" "http://localhost:8000/transcriptions/<transcription-uuid>"
 ```
 
 ## Speech-to-text (SCRUM-56)
@@ -266,6 +286,7 @@ curl -s "http://localhost:8000/transcriptions/<transcription-uuid>"
 |----------------|----------|
 | `local` (default) | **faster-whisper** on CPU; no API key. Default model `tiny` (fast demo). First request downloads model weights. |
 | `openai` | OpenAI Whisper API (`OPENAI_API_KEY` required). Optional upgrade for better accuracy. |
+| `scribe` | ElevenLabs Scribe (`ELEVENLABS_API_KEY` required, paid). The only provider that returns speaker roles and timestamps. |
 | `mock` | Placeholder transcript only. Set explicitly for automated tests/CI — **not** used by default. |
 
 ### Verify local transcription (default)
@@ -280,6 +301,7 @@ curl -L -o /tmp/sample_speech.flac \
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 curl -s -X POST http://localhost:8000/transcribe \
+  -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" \
   -F "audio=@/tmp/sample_speech.flac;type=audio/flac" \
   -F "caller_number=+905551234567" | python3 -m json.tool
 ```
@@ -312,6 +334,7 @@ export STT_PROVIDER=mock
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 curl -s -X POST http://localhost:8000/transcribe \
+  -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" \
   -F "audio=@/tmp/sample_speech.flac;type=audio/flac" | python3 -m json.tool
 ```
 
@@ -325,6 +348,7 @@ export OPENAI_API_KEY=sk-your-key
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 curl -s -X POST http://localhost:8000/transcribe \
+  -H "X-Admin-Api-Key: ${ADMIN_API_KEY}" \
   -F "audio=@/path/to/recording.mp3;type=audio/mpeg" \
   -F "external_call_id=demo-001" | python3 -m json.tool
 ```
@@ -341,8 +365,9 @@ To verify OpenAI wiring without a key:
 
 ```bash
 STT_PROVIDER=openai uvicorn app.main:app --port 8000
-# POST /transcribe → fails at startup or request with missing OPENAI_API_KEY
 ```
+
+The service starts. `POST /transcribe` answers `201` with `transcription.processing_status` `failed` and the error message `OPENAI_API_KEY is required when STT_PROVIDER=openai`.
 
 ### Manual transcription quality testing
 
